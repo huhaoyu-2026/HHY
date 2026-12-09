@@ -2,41 +2,25 @@
 #include "delay.h"
 #include "beep.h"
 
-/* 定义蜂鸣器状态枚举 */
-typedef enum
-{
-    BEEP_STATE_ON = 0,   /* 蜂鸣器响状态 */
-    BEEP_STATE_OFF       /* 蜂鸣器停状态 */
-} BEEP_State_t;
+/* SOS 节拍：1 单位 = 150ms
+ * 一组完整节奏 = ... --- ...  共 34 个单位，约 5.1 秒 */
+#define SOS_UNIT_MS     150U
+
+/* 两组 SOS 之间再额外停顿，避免听起来连成一片 */
+#define SOS_IDLE_MS     1500U
 
 int main(void)
 {
-    BEEP_State_t beep_state = BEEP_STATE_ON;
-
     /* 1. 硬件初始化 */
-    Delay_Init();        /* 初始化滴答定时器 */
-    Beep_Init();         /* 初始化蜂鸣器引脚 */
+    Delay_Init();        /* 初始化滴答定时器，提供 1ms 时基 */
+    Beep_Init();         /* 初始化蜂鸣器引脚 PA8，默认关闭 */
 
     while (1)
     {
-        /* 2. 状态机：switch-case 配合 Delay_a 实现响 / 停交替 */
-        switch (beep_state)
-        {
-            case BEEP_STATE_ON:
-                Beep_On();
-                Delay_a(100);          /* 响 100ms，毫秒数可自定义 */
-                Beep_Off();
-                beep_state = BEEP_STATE_OFF;
-                break;
+        /* 2. 播放一次 SOS：三短 三长 三短 */
+        Beep_Sos(SOS_UNIT_MS);
 
-            case BEEP_STATE_OFF:
-                Delay_a(100);          /* 停 100ms，毫秒数可自定义 */
-                beep_state = BEEP_STATE_ON;
-                break;
-
-            default:
-                beep_state = BEEP_STATE_ON;
-                break;
-        }
+        /* 3. 组间停顿后重复 */
+        Delay_a(SOS_IDLE_MS);
     }
 }
