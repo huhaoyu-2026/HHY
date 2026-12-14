@@ -14,7 +14,7 @@
  * 点（.）= 1 单位响 + 1 单位停
  * 划（-）= 3 单位响 + 1 单位停
  * 字母间隔 = 3 单位停，组间隔 = 7 单位停          */
-#define BEEP_SOS_UNIT_MS    150
+#define BEEP_SOS_UNIT_MS    150U
 
 /* 初始化蜂鸣器引脚 */
 void Beep_Init(void);
@@ -23,14 +23,22 @@ void Beep_Init(void);
 void Beep_On(void);
 void Beep_Off(void);
 
-/* 点信号 “.”：响 unit_ms，停 unit_ms */
+/* 阻塞式点 / 划，便于单独调试（依赖 Delay_a） */
 void Beep_Dot(uint16_t unit_ms);
-
-/* 划信号 “-”：响 3*unit_ms，停 unit_ms */
 void Beep_Dash(uint16_t unit_ms);
 
-/* 完整 SOS（... --- ...）一次，尾随 7 单位的组间隔
- * 注意：该函数为阻塞式，整组共 34 个单位时长（150ms 节拍约 5.1 秒） */
-void Beep_Sos(uint16_t unit_ms);
+/* ---------------- 中断驱动的 SOS（主用） ---------------- */
+
+/* 启动 SOS：调用后立即返回，节奏由 SysTick 1ms 中断推进 */
+void Beep_SosStart(uint16_t unit_ms);
+
+/* 停止 SOS 并关闭蜂鸣器 */
+void Beep_SosStop(void);
+
+/* 查询是否正在播放：1 = 播放中 */
+uint8_t Beep_SosIsRunning(void);
+
+/* 1ms 节拍处理：必须在 SysTick_Handler 中每 1ms 调用一次 */
+void Beep_SosTick(void);
 
 #endif /* __BEEP_H */

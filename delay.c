@@ -1,4 +1,5 @@
 #include "delay.h"
+#include "beep.h"
 
 /* 全局毫秒计数，用于记录 SysTick 中断次数（1ms 中断一次） */
 static volatile uint32_t g_ms_ticks = 0;
@@ -26,11 +27,17 @@ uint32_t Delay_GetTick(void)
 }
 
 /*
- * 滴答定时器中断服务函数。
- * 若工程的 stm32f10x_it.c 中已有 SysTick_Handler，请把 g_ms_ticks++;
- * 移入该函数，避免重复定义；否则保留在本文件即可。
+ * 滴答定时器中断服务函数（1ms 一次），本工程唯一的 SysTick 入口。
+ * 注意：User\stm32f10x_it.c 中原来那个空的 SysTick_Handler 已删除，
+ *       否则会与本函数重复定义，链接报错。
+ *
+ * 中断里做两件事：
+ *   1. 毫秒计数 +1，供 Delay_a / Delay_GetTick 使用；
+ *   2. 调用 Beep_SosTick()，由中断推进 SOS 节奏（非阻塞）。
+ * 两者都只做简单运算和 GPIO 翻转，中断开销极小。
  */
 void SysTick_Handler(void)
 {
     g_ms_ticks++;
+    Beep_SosTick();
 }

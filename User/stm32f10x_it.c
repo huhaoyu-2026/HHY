@@ -132,14 +132,10 @@ void PendSV_Handler(void)
 }
 
 /**
-  * @brief  This function handles SysTick Handler.
-  * @param  None
-  * @retval None
+  * @brief  SysTick Handler.
+  * @note   SysTick_Handler 已在 delay.c 中实现（1ms 毫秒计数 + Beep_SosTick），
+  *         此处不再重复定义，否则链接会报 multiple definition 错误。
   */
-void SysTick_Handler(void)
-{
-
-}
 
 
 /******************************************************************************/
