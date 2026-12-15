@@ -1,43 +1,101 @@
 #include "delay.h"
-#include "beep.h"
 
-/* 全局毫秒计数，用于记录 SysTick 中断次数（1ms 中断一次） */
+/* 全局毫秒计数，记录 SysTick 中断次数（1ms 一次），32 位约 49.7 天回绕 */
 static volatile uint32_t g_ms_ticks = 0;
 
-/* 初始化滴答定时器：时钟源为系统时钟 HCLK（72MHz），1ms 中断一次 */
+/* 1ms 回调表：各模块自己注册，delay 不再直接依赖任何具体模块 */
+static Delay_TickCallback_t s_tick_cb[DELAY_TICK_CB_MAX];
+
+/**
+  * @brief  初始化 SysTick：HCLK/1000，即 1ms 中断一次
+  * @note   必须在其它模块注册回调之前调用
+  */
 void Delay_Init(void)
 {
+    uint8_t i;
+
+    for (i = 0U; i < DELAY_TICK_CB_MAX; i++)
+    {
+        s_tick_cb[i] = 0;
+    }
+
     SysTick_Config(SystemCoreClock / 1000);
 }
 
-/* 毫秒级延时，Delay_a(100) 即代表延时 100 毫秒 */
+/**
+  * @brief  阻塞式毫秒延时
+  * @note   用无符号差值比较，计数回绕也不会出错
+  */
 void Delay_a(uint32_t ms)
 {
     uint32_t start = g_ms_ticks;
+
     while ((g_ms_ticks - start) < ms)
     {
         /* 等待滴答计数达到指定毫秒数 */
     }
 }
 
-/* 获取当前毫秒滴答计数 */
+/**
+  * @brief  读取当前毫秒计数（非阻塞定时的时基）
+  */
 uint32_t Delay_GetTick(void)
 {
     return g_ms_ticks;
 }
 
-/*
- * 滴答定时器中断服务函数（1ms 一次），本工程唯一的 SysTick 入口。
- * 注意：User\stm32f10x_it.c 中原来那个空的 SysTick_Handler 已删除，
- *       否则会与本函数重复定义，链接报错。
- *
- * 中断里做两件事：
- *   1. 毫秒计数 +1，供 Delay_a / Delay_GetTick 使用；
- *   2. 调用 Beep_SosTick()，由中断推进 SOS 节奏（非阻塞）。
- * 两者都只做简单运算和 GPIO 翻转，中断开销极小。
- */
+/**
+  * @brief  注册 1ms 回调
+  * @retval 1 = 成功，0 = 没有空槽或参数非法
+  */
+uint8_t Delay_AddTickCallback(Delay_TickCallback_t cb)
+{
+    uint8_t i;
+
+    if (cb == 0)
+    {
+        return 0U;
+    }
+
+    for (i = 0U; i < DELAY_TICK_CB_MAX; i++)
+    {
+        if (s_tick_cb[i] == cb)
+        {
+            return 1U;              /* 已注册过，避免重复 */
+        }
+    }
+
+    for (i = 0U; i < DELAY_TICK_CB_MAX; i++)
+    {
+        if (s_tick_cb[i] == 0)
+        {
+            s_tick_cb[i] = cb;
+            return 1U;
+        }
+    }
+
+    return 0U;
+}
+
+/**
+  * @brief  SysTick 中断（1ms），全工程唯一入口
+  * @note   1. 毫秒计数 +1；
+  *         2. 依次调用各模块注册的 1ms 回调（蜂鸣器 SOS 等）。
+  */
 void SysTick_Handler(void)
 {
+    uint8_t i;
+    Delay_TickCallback_t cb;
+
     g_ms_ticks++;
-    Beep_SosTick();
+
+    for (i = 0U; i < DELAY_TICK_CB_MAX; i++)
+    {
+        cb = s_tick_cb[i];
+
+        if (cb != 0)
+        {
+            cb();
+        }
+    }
 }

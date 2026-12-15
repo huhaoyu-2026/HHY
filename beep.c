@@ -16,6 +16,10 @@ void Beep_Init(void)
     GPIO_Init(BEEP_PORT, &GPIO_InitStructure);
 
     BEEP_OFF;   /* 默认关闭蜂鸣器 */
+
+    /* SOS 节拍处理挂到 SysTick 的 1ms 回调上；
+     * delay 模块不再直接调用 beep，未用蜂鸣器时可不编译本文件 */
+    (void)Delay_AddTickCallback(Beep_SosTick);
 }
 
 /* 打开蜂鸣器 */
