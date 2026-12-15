@@ -1,29 +1,40 @@
 #include "stm32f10x.h"
-#include "delay.h"
-#include "beep.h"
-
-/* SOS 节拍：1 单位 = 150ms，一轮 ... --- ... 共 34 个单位（约 5.1 秒） */
-#define SOS_UNIT_MS     150U
+#include "usart.h"
 
 /**
-  * @brief  主函数：SOS 完全由 SysTick 中断驱动
-  * @note   1. Delay_Init() 配置 SysTick 1ms 中断；
-  *         2. Beep_SosStart() 只负责启动状态机，立即返回；
-  *         3. 之后每次 SysTick 中断里调用 Beep_SosTick() 推进节奏，
-  *            主循环完全是空闲的，可以随时加别的任务。
+  * @brief  主函数：USART1 与电脑收发数据
+  * @note   1. USART1：PA9(TX) / PA10(RX)，115200 8N1，接板载 CH340；
+  *         2. 上电或按板上 RESET 键后，程序重新执行，先向电脑发送 "reset"；
+  *         3. 电脑发来的数据由 RXNE 中断收进环形缓冲区，
+  *            主循环取出来原样回发（回显），实现收发双向通信。
   */
 int main(void)
 {
-    /* 1. 硬件初始化 */
-    Delay_Init();        /* 配置 SysTick：1ms 中断一次 */
-    Beep_Init();         /* 初始化蜂鸣器引脚 PA8，默认关闭 */
+    uint8_t data;
 
-    /* 2. 启动 SOS 求救信号，函数立即返回 */
-    Beep_SosStart(SOS_UNIT_MS);
+    /* 1. 串口初始化：115200 8N1，打开接收中断 */
+    USART1_Init(USART1_BAUD_RATE);
 
-    /* 3. 主循环空闲：节奏由中断推进，这里不阻塞 */
+    /* 2. 复位（上电 / 按 RESET 键）后向电脑发送 reset */
+    USART1_SendString("reset\r\n");
+
+    /* 3. 开机提示，方便确认串口通路正常 */
+    USART1_SendString("USART1 ready @115200 8N1\r\n");
+
     while (1)
     {
-        /* 可在此加入按键、LED 等其它任务，不会影响 SOS 节奏 */
+        /* 4. 取出缓冲区中的所有数据并回发给电脑 */
+        while (USART1_ReadByte(&data) != 0U)
+        {
+            USART1_SendByte(data);
+
+            /* 串口助手点“发送”通常带 \r\n，这里把换行补齐便于观察 */
+            if (data == '\r')
+            {
+                USART1_SendString("\n");
+            }
+        }
+
+        /* 此处为空闲时间，可继续加入 SOS 蜂鸣器、按键等其它任务 */
     }
 }
