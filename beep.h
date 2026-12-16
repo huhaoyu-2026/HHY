@@ -23,22 +23,25 @@ void Beep_Init(void);
 void Beep_On(void);
 void Beep_Off(void);
 
-/* 阻塞式点 / 划，便于单独调试（依赖 Delay_a） */
+/* 阻塞式点 / 划，便于单独调试 */
 void Beep_Dot(uint16_t unit_ms);
 void Beep_Dash(uint16_t unit_ms);
 
-/* ---------------- 中断驱动的 SOS（主用） ---------------- */
+/* ---------------- FreeRTOS 任务化的 SOS ----------------
+ * 任务里用 vTaskDelay 播放，不用定时器、不占用中断，
+ * 一个元素最长 450ms，所以最坏 450ms 内响应“停”操作。
+ * ------------------------------------------------------ */
 
-/* 启动 SOS：调用后立即返回，节奏由 SysTick 1ms 中断推进 */
-void Beep_SosStart(uint16_t unit_ms);
+/* 蜂鸣器任务：由 main 创建，内部无限循环播放 SOS */
+void Beep_Task(void *argument);
 
-/* 停止 SOS 并关闭蜂鸣器 */
-void Beep_SosStop(void);
+/* 开关 SOS（K2 按键 / 串口命令调用），并唤醒任务 */
+void Beep_SosToggle(void);
 
-/* 查询是否正在播放：1 = 播放中 */
-uint8_t Beep_SosIsRunning(void);
+/* 查询 SOS 当前是否处于开启状态：1 = 开 */
+uint8_t Beep_SosIsOn(void);
 
-/* 1ms 节拍处理：必须在 SysTick_Handler 中每 1ms 调用一次 */
-void Beep_SosTick(void);
+/* 直接指定开 / 关 */
+void Beep_SosSet(uint8_t on);
 
 #endif /* __BEEP_H */

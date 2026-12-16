@@ -1,17 +1,23 @@
 #include "usart.h"
+#include "led.h"
+#include "beep.h"
+#include "FreeRTOS.h"
+#include "task.h"
+#include "semphr.h"
 
 /* ============ 接收环形缓冲区 ============
- * 中断里只做“写入 + 移动 head”，主循环从 tail 取数据，
- * 两边各自只改一个下标，不会互相踩内存。
+ * 中断里只做“写入 + 移动 head + 给信号量”，
+ * 任务里从 tail 取数据，两边各改各的下标，不会互相踩内存。
  * ====================================== */
 static volatile uint8_t  s_rx_buf[USART1_RX_BUF_SIZE];
 static volatile uint16_t s_rx_head = 0U;    /* 中断写位置 */
-static volatile uint16_t s_rx_tail = 0U;    /* 主循环读位置 */
+static volatile uint16_t s_rx_tail = 0U;    /* 任务读位置 */
+
+/* 收到数据时 ISR 给的二值信号量，用来唤醒串口任务 */
+static SemaphoreHandle_t s_rx_sem = NULL;
 
 /**
   * @brief  初始化 USART1：PA9 复用推挽输出，PA10 浮空输入，115200 8N1
-  * @param  baud：波特率，如 115200
-  * @retval 无
   */
 void USART1_Init(uint32_t baud)
 {
@@ -45,15 +51,22 @@ void USART1_Init(uint32_t baud)
     /* 5. 打开接收非空中断 RXNE */
     USART_ITConfig(USART1, USART_IT_RXNE, ENABLE);
 
-    /* 6. NVIC 配置：USART1 中断，优先级低于 SysTick 之外的常用值 */
+    /* 6. NVIC：抢占优先级 6，必须低于 configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY(=5)，
+     *    否则在中断里调 FromISR 系列 API 会触发 FreeRTOS 断言 */
     NVIC_InitStructure.NVIC_IRQChannel                   = USART1_IRQn;
-    NVIC_InitStructure.NVIC_IRQChannelPreemptionPriority = 1U;
-    NVIC_InitStructure.NVIC_IRQChannelSubPriority        = 1U;
+    NVIC_InitStructure.NVIC_IRQChannelPreemptionPriority = 6U;
+    NVIC_InitStructure.NVIC_IRQChannelSubPriority        = 0U;
     NVIC_InitStructure.NVIC_IRQChannelCmd                = ENABLE;
     NVIC_Init(&NVIC_InitStructure);
 
     /* 7. 使能串口 */
     USART_Cmd(USART1, ENABLE);
+
+    /* 8. 创建接收信号量（调度器启动前创建，放在这里最省事） */
+    if (s_rx_sem == NULL)
+    {
+        s_rx_sem = xSemaphoreCreateBinary();
+    }
 }
 
 /**
@@ -116,10 +129,10 @@ uint8_t USART1_ReadByte(uint8_t *byte)
 
     if (s_rx_head == s_rx_tail)
     {
-        return 0U;      /* 空 */
+        return 0U;
     }
 
-    *byte = s_rx_buf[s_rx_tail];
+    *byte     = s_rx_buf[s_rx_tail];
     s_rx_tail = (uint16_t)((s_rx_tail + 1U) % USART1_RX_BUF_SIZE);
 
     return 1U;
@@ -142,13 +155,14 @@ void USART1_ClearRxBuffer(void)
 }
 
 /**
-  * @brief  USART1 中断服务函数：只负责收数据入缓冲区
-  * @note   定义在本文件即可，不要再在 stm32f10x_it.c 里重复定义
+  * @brief  USART1 中断：收字节入环形缓冲，并唤醒串口任务
+  * @note   只做最短的事情，命令解析放在任务里，中断里不打印、不延时。
   */
 void USART1_IRQHandler(void)
 {
-    uint8_t  data;
-    uint16_t next;
+    BaseType_t higher_priority_woken = pdFALSE;
+    uint8_t    data;
+    uint16_t   next;
 
     /* 溢出错误：读一次 DR 清标志，防止中断反复进入 */
     if (USART_GetFlagStatus(USART1, USART_FLAG_ORE) != RESET)
@@ -166,12 +180,75 @@ void USART1_IRQHandler(void)
             s_rx_buf[s_rx_head] = data;
             s_rx_head = next;
         }
+
+        if (s_rx_sem != NULL)
+        {
+            (void)xSemaphoreGiveFromISR(s_rx_sem, &higher_priority_woken);
+            portYIELD_FROM_ISR(higher_priority_woken);
+        }
+    }
+}
+
+/**
+  * @brief  串口任务：等信号量 -> 解析命令
+  * @note   '1' 红灯常亮、'2' 全灭、'0' 自动红绿灯、'b' 开关 SOS，其余回显。
+  */
+void USART1_Task(void *argument)
+{
+    uint8_t byte;
+
+    (void)argument;
+
+    for (;;)
+    {
+        /* 没数据就睡在这里，CPU 让给其它任务 */
+        if (xSemaphoreTake(s_rx_sem, portMAX_DELAY) != pdTRUE)
+        {
+            continue;
+        }
+
+        while (USART1_ReadByte(&byte) != 0U)
+        {
+            switch (byte)
+            {
+                case '1':
+                    Led_SetManual(LED_COL_RED);
+                    USART1_SendString("OK: RED ON\r\n");
+                    break;
+
+                case '2':
+                    Led_SetMode(LED_MODE_OFF);
+                    USART1_SendString("OK: ALL OFF\r\n");
+                    break;
+
+                case '0':
+                    Led_SetMode(LED_MODE_AUTO);
+                    USART1_SendString("OK: AUTO CYCLE\r\n");
+                    break;
+
+                case 'b':
+                case 'B':
+                    Beep_SosToggle();
+                    USART1_SendString((Beep_SosIsOn() != 0U) ? "OK: BEEP SOS ON\r\n"
+                                                             : "OK: BEEP OFF\r\n");
+                    break;
+
+                case '\r':
+                case '\n':
+                    break;
+
+                default:
+                    USART1_SendString("RX: ");
+                    USART1_SendByte(byte);
+                    USART1_SendString("\r\n");
+                    break;
+            }
+        }
     }
 }
 
 /**
   * @brief  printf 重定向到 USART1（Keil MDK 下生效）
-  * @note   需要 C/C++ 里勾选 Use MicroLIB，或使用标准库并实现 _sys_write
   */
 int fputc(int ch, FILE *f)
 {

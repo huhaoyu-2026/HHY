@@ -105,13 +105,13 @@ void UsageFault_Handler(void)
 }
 
 /**
-  * @brief  This function handles SVCall exception.
-  * @param  None
-  * @retval None
+  * @brief  SVC / PendSV / SysTick 三个异常交给 FreeRTOS 移植层
+  * @note   FreeRTOSConfig.h 末尾用宏把移植层函数映射到了这三个向量名：
+  *           vPortSVCHandler     -> SVC_Handler
+  *           xPortPendSVHandler  -> PendSV_Handler
+  *           xPortSysTickHandler -> SysTick_Handler
+  *         所以本文件不能再定义同名空函数，否则链接会报 multiple definition。
   */
-void SVC_Handler(void)
-{
-}
 
 /**
   * @brief  This function handles Debug Monitor exception.
@@ -121,21 +121,6 @@ void SVC_Handler(void)
 void DebugMon_Handler(void)
 {
 }
-
-/**
-  * @brief  This function handles PendSVC exception.
-  * @param  None
-  * @retval None
-  */
-void PendSV_Handler(void)
-{
-}
-
-/**
-  * @brief  SysTick Handler.
-  * @note   SysTick_Handler 已在 delay.c 中实现（1ms 毫秒计数 + Beep_SosTick），
-  *         此处不再重复定义，否则链接会报 multiple definition 错误。
-  */
 
 
 /******************************************************************************/

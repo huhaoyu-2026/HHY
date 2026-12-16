@@ -3,25 +3,22 @@
 
 #include "stm32f10x.h"
 
-/* 可注册的 1ms 滴答回调数量上限（蜂鸣器、红绿灯等模块各自注册） */
-#define DELAY_TICK_CB_MAX   4U
+/* 时基说明（FreeRTOS 版）：
+ *   - 毫秒级延时交给 vTaskDelay()，节拍来自 FreeRTOS 的 SysTick（1ms）；
+ *   - 本模块只保留 DWT 周期计数器提供的微秒级延时，
+ *     供 DHT11 这类单总线器件使用，不占用任何定时器外设。
+ */
 
-typedef void (*Delay_TickCallback_t)(void);
-
-/* 初始化滴答定时器（1ms 中断一次）并打开 DWT 周期计数器（μs 级延时用） */
+/* 打开 DWT 周期计数器（必须在第一次 Delay_us 之前调用一次） */
 void Delay_Init(void);
 
-/* 毫秒级延时（阻塞）：Delay_a(100) 代表延时 100 毫秒 */
-void Delay_a(uint32_t ms);
-
-/* 微秒级延时（阻塞，DWT->CYCCNT 计数，72MHz 下约 ±0.01μs 精度）
- * 供 DHT11、DS18B20 等单总线器件使用 */
+/* 微秒级延时（阻塞，DWT->CYCCNT 计数，72MHz 下精度约 14ns） */
 void Delay_us(uint32_t us);
 
-/* 获取当前毫秒滴答计数（上电以来），可用于非阻塞定时 */
-uint32_t Delay_GetTick(void);
-
-/* 注册 1ms 回调，返回 1 表示成功，0 表示槽位已满 */
-uint8_t Delay_AddTickCallback(Delay_TickCallback_t cb);
+/* 毫秒级延时：
+ *   调度器已启动 -> vTaskDelay()，让出 CPU，不做无谓的忙等；
+ *   调度器未启动（main 里初始化阶段）-> 用 DWT 忙等，保证可用。
+ */
+void Delay_a(uint32_t ms);
 
 #endif /* __DELAY_H */

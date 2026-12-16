@@ -1,5 +1,9 @@
 #include "dht11.h"
 #include "delay.h"
+#include "usart.h"
+#include "FreeRTOS.h"
+#include "task.h"
+#include <stdio.h>
 
 /* ============ DHT11 单总线时序（手册） ============
  * 1. 主机拉低 ≥18ms，然后释放总线（上拉电阻拉高 20~40us）
@@ -9,6 +13,10 @@
  *      高 70us    -> 数据 1
  * 4. 40 bit = 湿度整数、湿度小数、温度整数、温度小数、校验和
  *    校验和 = 前 4 字节之和的低 8 位
+ *
+ * FreeRTOS 下的关键点：
+ *   40 bit 的读取总共约 4~5ms，全部在 taskENTER_CRITICAL() 里完成，
+ *   期间屏蔽 SysTick，避免系统节拍抢占把这几个 us 的时序拉长读错。
  * ================================================= */
 
 #define DHT11_START_LOW_MS      20U     /* 起始低电平，手册要求 ≥18ms */
@@ -63,6 +71,61 @@ static uint8_t DHT11_WaitLevel(uint8_t level, uint16_t timeout_us)
 }
 
 /**
+  * @brief  读应答 + 40 bit 数据（必须在临界区内调用）
+  */
+static DHT11_Status_t DHT11_ReadFrame(uint8_t *buf)
+{
+    uint8_t i;
+    uint8_t j;
+
+    /* 应答低 80us */
+    if (DHT11_WaitLevel(0U, DHT11_TIMEOUT_US) == 0U)
+    {
+        return DHT11_ERR_NO_RESPONSE;
+    }
+
+    /* 应答高 80us */
+    if (DHT11_WaitLevel(1U, DHT11_TIMEOUT_US) == 0U)
+    {
+        return DHT11_ERR_NO_RESPONSE;
+    }
+
+    /* 第一个 bit 的 50us 低电平 */
+    if (DHT11_WaitLevel(0U, DHT11_TIMEOUT_US) == 0U)
+    {
+        return DHT11_ERR_NO_RESPONSE;
+    }
+
+    /* 连续读 40 bit：低电平结束 -> 等 40us 采样 -> 等低电平回来 */
+    for (i = 0U; i < 5U; i++)
+    {
+        for (j = 0U; j < 8U; j++)
+        {
+            if (DHT11_WaitLevel(1U, DHT11_TIMEOUT_US) == 0U)
+            {
+                return DHT11_ERR_TIMEOUT;
+            }
+
+            Delay_us(DHT11_SAMPLE_US);
+
+            buf[i] <<= 1;
+
+            if (DHT11_Level() != 0U)        /* 40us 后仍为高 -> 1 */
+            {
+                buf[i] |= 1U;
+            }
+
+            if (DHT11_WaitLevel(0U, DHT11_TIMEOUT_US) == 0U)
+            {
+                return DHT11_ERR_TIMEOUT;
+            }
+        }
+    }
+
+    return DHT11_OK;
+}
+
+/**
   * @brief  初始化：打开时钟，数据脚设为上拉输入（总线空闲高电平）
   */
 void DHT11_Init(void)
@@ -79,71 +142,39 @@ void DHT11_Init(void)
   * @brief  读取一次温湿度
   * @param  data：读取结果
   * @retval DHT11_OK 或具体错误码
-  * @note   全程约 25ms（其中 20ms 是主机主动拉低的起始信号）
+  * @note   起始信号的 20ms 用 Delay_a（有调度器时是 vTaskDelay，会让出 CPU）；
+  *         40 bit 的 4~5ms 在临界区里跑，保证 μs 级时序不被打断。
   */
 DHT11_Status_t DHT11_Read(DHT11_Data_t *data)
 {
-    uint8_t buf[5] = {0U, 0U, 0U, 0U, 0U};
-    uint8_t i;
-    uint8_t j;
-    uint8_t checksum;
+    uint8_t        buf[5] = {0U, 0U, 0U, 0U, 0U};
+    uint8_t        checksum;
+    DHT11_Status_t status;
 
     if (data == 0)
     {
         return DHT11_ERR_TIMEOUT;
     }
 
-    /* 1. 主机起始信号：拉低 ≥18ms */
+    /* 1. 主机起始信号：拉低 ≥18ms（这一步允许被调度，不影响从机） */
     DHT11_SetOutput();
     GPIO_ResetBits(DHT11_PORT, DHT11_PIN);
     Delay_a(DHT11_START_LOW_MS);
 
-    /* 2. 释放总线，等待从机应答 */
+    /* 2. 释放总线，从这一刻开始时序敏感 */
     DHT11_SetInput();
     Delay_us(DHT11_RELEASE_US);
 
-    if (DHT11_WaitLevel(0U, DHT11_TIMEOUT_US) == 0U)    /* 应答低 80us */
+    taskENTER_CRITICAL();
+    status = DHT11_ReadFrame(buf);
+    taskEXIT_CRITICAL();
+
+    if (status != DHT11_OK)
     {
-        return DHT11_ERR_NO_RESPONSE;
+        return status;
     }
 
-    if (DHT11_WaitLevel(1U, DHT11_TIMEOUT_US) == 0U)    /* 应答高 80us */
-    {
-        return DHT11_ERR_NO_RESPONSE;
-    }
-
-    if (DHT11_WaitLevel(0U, DHT11_TIMEOUT_US) == 0U)    /* 第 1 个 bit 的 50us 低电平 */
-    {
-        return DHT11_ERR_NO_RESPONSE;
-    }
-
-    /* 3. 连续读 40 bit：低电平结束 -> 延时 40us 采样 -> 等低电平回来 */
-    for (i = 0U; i < 5U; i++)
-    {
-        for (j = 0U; j < 8U; j++)
-        {
-            if (DHT11_WaitLevel(1U, DHT11_TIMEOUT_US) == 0U)   /* 等低电平结束 */
-            {
-                return DHT11_ERR_TIMEOUT;
-            }
-
-            Delay_us(DHT11_SAMPLE_US);
-
-            buf[i] <<= 1;
-
-            if (DHT11_Level() != 0U)        /* 40us 后仍为高 -> 1 */
-            {
-                buf[i] |= 1U;
-            }
-
-            if (DHT11_WaitLevel(0U, DHT11_TIMEOUT_US) == 0U)   /* 等该 bit 结束 */
-            {
-                return DHT11_ERR_TIMEOUT;
-            }
-        }
-    }
-
-    /* 4. 校验：前 4 字节之和的低 8 位 */
+    /* 3. 校验：前 4 字节之和的低 8 位 */
     checksum = (uint8_t)(buf[0] + buf[1] + buf[2] + buf[3]);
 
     if (checksum != buf[4])
@@ -180,5 +211,47 @@ const char *DHT11_StatusString(DHT11_Status_t status)
 
         default:
             return "unknown";
+    }
+}
+
+/**
+  * @brief  温湿度任务：每 2s 采一次，格式化后经 USART1 发给电脑
+  * @note   用 vTaskDelay 形成固定周期，期间 CPU 归其它任务，
+  *         不需要任何定时器外设。
+  */
+void DHT11_Task(void *argument)
+{
+    DHT11_Data_t   dht;
+    DHT11_Status_t status;
+    char           line[64];
+
+    (void)argument;
+
+    for (;;)
+    {
+        status = DHT11_Read(&dht);
+
+        if (status == DHT11_OK)
+        {
+            if ((dht.humidity_dec == 0U) && (dht.temperature_dec == 0U))
+            {
+                sprintf(line, "Temp:%dC Humi:%d%%\r\n",
+                        (int)dht.temperature, (int)dht.humidity);
+            }
+            else
+            {
+                sprintf(line, "Temp:%d.%dC Humi:%d.%d%%\r\n",
+                        (int)dht.temperature, (int)dht.temperature_dec,
+                        (int)dht.humidity, (int)dht.humidity_dec);
+            }
+        }
+        else
+        {
+            sprintf(line, "DHT11 read fail: %s\r\n", DHT11_StatusString(status));
+        }
+
+        USART1_SendString(line);
+
+        vTaskDelay(pdMS_TO_TICKS(DHT11_SAMPLE_MS));
     }
 }

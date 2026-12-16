@@ -17,6 +17,9 @@
 /* 上电后首次读数前的稳定时间（ms），DHT11 手册要求 ≥1s */
 #define DHT11_POWERUP_MS    1000U
 
+/* 采样周期（ms）：DHT11 采样率上限 1Hz，这里取 2s，与之前的串口输出一致 */
+#define DHT11_SAMPLE_MS     2000U
+
 /* 返回状态 */
 typedef enum
 {
@@ -43,5 +46,11 @@ DHT11_Status_t DHT11_Read(DHT11_Data_t *data);
 
 /* 状态码转文字，方便串口打印 */
 const char *DHT11_StatusString(DHT11_Status_t status);
+
+/* ---------------- FreeRTOS 任务 ----------------
+ * 每 DHT11_SAMPLE_MS 读一次，格式化后经 USART1 发到电脑：
+ *   Temp:29C Humi:16%
+ * ---------------------------------------------- */
+void DHT11_Task(void *argument);
 
 #endif /* __DHT11_H */
