@@ -8,11 +8,15 @@
 
 typedef void (*Delay_TickCallback_t)(void);
 
-/* 初始化滴答定时器（1ms 中断一次），会清空已注册的回调 */
+/* 初始化滴答定时器（1ms 中断一次）并打开 DWT 周期计数器（μs 级延时用） */
 void Delay_Init(void);
 
 /* 毫秒级延时（阻塞）：Delay_a(100) 代表延时 100 毫秒 */
 void Delay_a(uint32_t ms);
+
+/* 微秒级延时（阻塞，DWT->CYCCNT 计数，72MHz 下约 ±0.01μs 精度）
+ * 供 DHT11、DS18B20 等单总线器件使用 */
+void Delay_us(uint32_t us);
 
 /* 获取当前毫秒滴答计数（上电以来），可用于非阻塞定时 */
 uint32_t Delay_GetTick(void);

@@ -1,60 +1,69 @@
 #include "stm32f10x.h"
+#include <stdio.h>
 #include "delay.h"
 #include "usart.h"
-#include "traffic.h"
+#include "dht11.h"
+
+/* 采样周期：DHT11 采样率 ≤1Hz（手册要求两次读取间隔 ≥1s），这里取 2s */
+#define DHT11_SAMPLE_MS     2000U
 
 /**
-  * @brief  主函数：SysTick 定时的红绿灯 + 串口命令控制
-  * @note   1. Delay_Init() 配置 SysTick 1ms 中断，作为红绿灯的精准时基；
-  *         2. Traffic_Update() 非阻塞，按 Delay_GetTick() 判断相位；
-  *         3. 串口命令（115200 8N1）：
-  *              '1' -> 红灯亮（停止自动循环）
-  *              '2' -> 全部熄灭
-  *              '0' -> 恢复自动循环（红 5s -> 绿 5s -> 黄 2s）
+  * @brief  主函数：DHT11 温湿度 -> USART1 -> 电脑
+  * @note   1. Delay_Init()：SysTick 1ms 做采样节拍，同时打开 DWT 供 Delay_us；
+  *         2. DHT11_Init()：PB8 上拉输入，等 1s 让传感器稳定；
+  *         3. 每 2s 读一次，按 "Temp:29C Humi:16%" 的格式发给电脑；
+  *         4. 失败时打印错误原因，方便排查接线/上拉电阻。
   */
 int main(void)
 {
-    uint8_t data;
+    DHT11_Data_t   dht;
+    DHT11_Status_t status;
+    uint32_t       last_ms;
+    char           line[64];
 
-    /* 1. 时基、红绿灯、串口初始化 */
-    Delay_Init();           /* SysTick：1ms 一次，精准计时基准 */
-    Traffic_Init();         /* PB5 红 / PB0 绿，初始全灭，进入自动循环 */
+    /* 1. 初始化时基、串口、传感器 */
+    Delay_Init();
     USART1_Init(USART1_BAUD_RATE);
+    DHT11_Init();               /* 内部已等待 1s 上电稳定 */
 
-    /* 2. 复位/上电提示 */
-    USART1_SendString("reset\r\n");
-    USART1_SendString("traffic light ready @115200 8N1\r\n");
-    USART1_SendString("1: RED on   2: all off   0: auto cycle\r\n");
+    /* 2. 开机横幅 */
+    USART1_SendString("\r\nreset\r\n");
+    USART1_SendString("---- DHT11 -> USART1 -> PC (SysTick + DWT timing) ----\r\n");
+    USART1_SendString("Baud 115200 8-N-1. Sampling DHT11 every 2 seconds.\r\n");
+
+    /* 3. 让第一次采样立即发生 */
+    last_ms = Delay_GetTick() - DHT11_SAMPLE_MS;
 
     while (1)
     {
-        /* 3. 红绿灯相位刷新：非阻塞，不会拖慢串口响应 */
-        Traffic_Update();
-
-        /* 4. 处理串口命令 */
-        while (USART1_ReadByte(&data) != 0U)
+        if ((Delay_GetTick() - last_ms) >= DHT11_SAMPLE_MS)
         {
-            switch (data)
+            last_ms += DHT11_SAMPLE_MS;     /* 固定节拍，不随读取耗时漂移 */
+
+            status = DHT11_Read(&dht);
+
+            if (status == DHT11_OK)
             {
-                case '1':
-                    Traffic_SetMode(TRAFFIC_MODE_RED);
-                    USART1_SendString("OK: RED ON\r\n");
-                    break;
-
-                case '2':
-                    Traffic_SetMode(TRAFFIC_MODE_OFF);
-                    USART1_SendString("OK: ALL OFF\r\n");
-                    break;
-
-                case '0':
-                    Traffic_SetMode(TRAFFIC_MODE_AUTO);
-                    USART1_SendString("OK: AUTO CYCLE\r\n");
-                    break;
-
-                default:
-                    /* 其它字符忽略 */
-                    break;
+                if ((dht.humidity_dec == 0U) && (dht.temperature_dec == 0U))
+                {
+                    sprintf(line, "Temp:%dC Humi:%d%%\r\n",
+                            (int)dht.temperature, (int)dht.humidity);
+                }
+                else
+                {
+                    sprintf(line, "Temp:%d.%dC Humi:%d.%d%%\r\n",
+                            (int)dht.temperature, (int)dht.temperature_dec,
+                            (int)dht.humidity, (int)dht.humidity_dec);
+                }
             }
+            else
+            {
+                sprintf(line, "DHT11 read fail: %s\r\n", DHT11_StatusString(status));
+            }
+
+            USART1_SendString(line);
         }
+
+        /* 此处空闲，可加入按键、LED 等其它任务，不影响 2s 采样节拍 */
     }
 }

@@ -7,7 +7,7 @@ static volatile uint32_t g_ms_ticks = 0;
 static Delay_TickCallback_t s_tick_cb[DELAY_TICK_CB_MAX];
 
 /**
-  * @brief  初始化 SysTick：HCLK/1000，即 1ms 中断一次
+  * @brief  初始化 SysTick（1ms）和 DWT 周期计数器（μs 延时）
   * @note   必须在其它模块注册回调之前调用
   */
 void Delay_Init(void)
@@ -19,7 +19,13 @@ void Delay_Init(void)
         s_tick_cb[i] = 0;
     }
 
+    /* 1ms 滴答中断 */
     SysTick_Config(SystemCoreClock / 1000);
+
+    /* 打开 DWT 周期计数器：Cortex-M3 内核自带，不用占用任何定时器外设 */
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CYCCNT = 0U;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 }
 
 /**
@@ -33,6 +39,20 @@ void Delay_a(uint32_t ms)
     while ((g_ms_ticks - start) < ms)
     {
         /* 等待滴答计数达到指定毫秒数 */
+    }
+}
+
+/**
+  * @brief  阻塞式微秒延时，基于 DWT 周期计数
+  * @note   72MHz 下 1μs = 72 个周期；计数是硬件自增，不受中断影响
+  */
+void Delay_us(uint32_t us)
+{
+    uint32_t start = DWT->CYCCNT;
+    uint32_t ticks = us * (SystemCoreClock / 1000000U);
+
+    while ((DWT->CYCCNT - start) < ticks)
+    {
     }
 }
 
