@@ -40,6 +40,9 @@ void     Lcd_ShowCjk(const uint16_t *codes, uint8_t n, uint16_t x, uint16_t y,
 /* 显示 16x24 数字串，只认 '0'~'9' */
 void     Lcd_ShowDigits(const char *s, uint16_t x, uint16_t y, uint16_t fg, uint16_t bg);
 
+/* 刷新底部步数那一行（4 位数字） */
+void     Lcd_UpdateSteps(uint16_t steps);
+
 /* ---- 触摸 ---- */
 void     Touch_Init(void);
 uint8_t  Touch_Detect(void);                        /* 10ms 调一次，1=按下 */

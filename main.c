@@ -8,6 +8,7 @@
  *   DHT11 ：每 2s 读一次温湿度，串口打印 Temp:29C Humi:16%
  *   BEEP  ：SOS 打拍子，1 拍 150ms，一轮约 5.1s
  *   LCD   ：3.2 寸 ILI9341 显示姓名学号，触摸画板 + 坐标
+ *   MPU   ：读 MPU6050 加速度，计步数并刷到屏幕上
  *
  * 全程不使用任何定时器外设：
  *   等待   -> vTaskDelay()
@@ -21,6 +22,7 @@
 #include "task.h"
 #include "semphr.h"
 #include "lcd.h"
+#include "mpu.h"
 
 /*============================== 一、引脚与参数 ==============================*/
 
@@ -82,6 +84,7 @@
 #define PRIO_DHT            2U
 #define PRIO_BEEP           2U
 #define PRIO_LCD            1U
+#define PRIO_MPU            2U
 
 #define STACK_KEY           128U
 #define STACK_USART         256U
@@ -89,6 +92,7 @@
 #define STACK_DHT           256U
 #define STACK_BEEP          128U
 #define STACK_LCD           384U
+#define STACK_MPU           256U
 
 /*============================== 二、任务声明 ==============================*/
 
@@ -803,7 +807,7 @@ int main(void)
     Touch_Init();
 
     Usart_SendString("\r\nreset\r\n");
-    Usart_SendString("---- FreeRTOS on STM32F103 (6 tasks, no timer) ----\r\n");
+    Usart_SendString("---- FreeRTOS on STM32F103 (7 tasks, no timer) ----\r\n");
     Usart_SendString("Baud 115200 8-N-1. DHT11 every 2s, traffic 5s/5s/2s.\r\n");
     Usart_SendString("1: RED  2: ALL OFF  0: AUTO  b: BEEP SOS\r\n");
     Usart_SendString("KEY1: next LED color   KEY2: BEEP SOS on/off\r\n");
@@ -814,6 +818,7 @@ int main(void)
     xTaskCreate(Task_Dht11, "DHT11", STACK_DHT,   NULL, PRIO_DHT,   NULL);
     xTaskCreate(Task_Beep,  "BEEP",  STACK_BEEP,  NULL, PRIO_BEEP,  NULL);
     xTaskCreate(Lcd_Task,   "LCD",   STACK_LCD,   NULL, PRIO_LCD,   NULL);
+    xTaskCreate(Mpu_Task,   "MPU",   STACK_MPU,   NULL, PRIO_MPU,   NULL);
 
     vTaskStartScheduler();
 

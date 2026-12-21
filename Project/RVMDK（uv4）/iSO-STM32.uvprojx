@@ -512,6 +512,11 @@
               <FileType>1</FileType>
               <FilePath>..\..\lcd.c</FilePath>
             </File>
+            <File>
+              <FileName>mpu.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\mpu.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
