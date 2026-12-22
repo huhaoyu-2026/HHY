@@ -12,6 +12,7 @@
  *   4. 每记一步就把新数字刷到液晶屏的“步数”位置
  *============================================================================*/
 #include "mpu.h"
+#include "dwt.h"
 #include "lcd.h"
 #include "FreeRTOS.h"
 #include "task.h"

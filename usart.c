@@ -1,4 +1,4 @@
-#include "usart.h"
+﻿#include "usart.h"
 #include "led.h"
 #include "beep.h"
 #include "FreeRTOS.h"
@@ -154,6 +154,7 @@ void USART1_ClearRxBuffer(void)
     s_rx_tail = s_rx_head;
 }
 
+#if 0  /* 与 main.c 重复定义（USART1_IRQHandler / fputc），此处屏蔽 */
 /**
   * @brief  USART1 中断：收字节入环形缓冲，并唤醒串口任务
   * @note   只做最短的事情，命令解析放在任务里，中断里不打印、不延时。
@@ -256,3 +257,6 @@ int fputc(int ch, FILE *f)
     USART1_SendByte((uint8_t)ch);
     return ch;
 }
+
+#endif
+
